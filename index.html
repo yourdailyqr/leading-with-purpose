@@ -61,7 +61,7 @@
   }
   #title-line {
     font-family: 'Cinzel', serif;
-    font-size: 21px;
+    font-size: 24px;
     font-weight: 700;
     letter-spacing: 0.13em;
     text-transform: uppercase;
@@ -69,7 +69,7 @@
   }
   #date-line {
     font-family: 'EB Garamond', serif;
-    font-size: 22px;
+    font-size: 25px;
     font-style: italic;
     font-weight: 500;
     color: rgba(255,255,255,0.75);
@@ -155,9 +155,9 @@
   #nav {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 18px;
-    margin-bottom: 12px;
+    justify-content: space-between;
+    padding: 0 4px;
+    margin-bottom: 14px;
   }
   .nav-btn {
     background: none; border: none; cursor: pointer;
@@ -175,7 +175,7 @@
   .nav-btn:not(:disabled):hover { color: #fff; }
   #nav-label {
     font-family: 'Cinzel', serif;
-    font-size: 18px;
+    font-size: 21px;
     font-weight: 700;
     letter-spacing: 0.14em;
     color: rgba(255,255,255,0.75);
@@ -185,10 +185,10 @@
   #site-link {
     display: block;
     font-family: 'Cinzel', serif;
-    font-size: 12px;
+    font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.10em;
-    color: rgba(255,255,255,0.45);
+    color: rgba(255,255,255,0.40);
     text-decoration: none;
     text-transform: uppercase;
   }
@@ -235,8 +235,8 @@
 
   @media (max-height: 680px) {
     #header { padding: 8px 16px 7px; }
-    #title-line { font-size: 16px; }
-    #date-line { font-size: 16px; margin-top: 2px; }
+    #title-line { font-size: 19px; }
+    #date-line { font-size: 19px; margin-top: 2px; }
     #content { padding: 8px 18px 6px; }
     #cat-badge { margin-bottom: 6px; }
     #cat-icon { font-size: 18px; }
@@ -244,20 +244,20 @@
     #source { font-size: 17px; padding: 3px 14px; margin-bottom: 3px; }
     #text-block { padding-top: 2px; }
     #footer { padding: 7px 16px 10px; }
-    #nav-label { font-size: 15px; }
+    #nav-label { font-size: 18px; }
     .nav-btn { font-size: 19px; }
   }
 
   @media (max-height: 580px) {
     #header { padding: 6px 14px 5px; }
-    #title-line { font-size: 14px; }
-    #date-line { font-size: 13px; margin-top: 1px; }
+    #title-line { font-size: 17px; }
+    #date-line { font-size: 16px; margin-top: 1px; }
     #content { padding: 6px 16px 4px; }
     #cat-icon { font-size: 15px; }
     #cat-label { font-size: 12px; }
     #source { font-size: 14px; padding: 2px 12px; margin-bottom: 2px; }
     #footer { padding: 5px 14px 8px; }
-    #nav-label { font-size: 13px; }
+    #nav-label { font-size: 16px; }
     .nav-btn { font-size: 17px; }
   }
 </style>
@@ -401,21 +401,48 @@ document.getElementById('btn-next').addEventListener('click', () => {
 
 /* =========================================================
    SCAN GATE LOGIC — Rolling 72-Hour Inactivity Timer
-   1. No stamp -> set stamp now, show content.
-   2. Stamp exists, < 72h since last view -> refresh stamp, show content.
-   3. Stamp exists, >= 72h since last view -> clear stamp, show gate,
-      block content. Re-scanning the QR code / retyping the URL reloads
-      the page with no stamp present, so rule 1 applies again.
-   This does not rely on sessionStorage: a rescan is just another page
-   load, and mobile browsers often reuse the same tab (so sessionStorage
-   would already be set) — the rolling localStorage timestamp is the
-   only reliable signal here.
+
+   Rule 1: any fresh scan / fresh URL open shows content immediately,
+   no matter what. sessionStorage is empty on a genuinely fresh load
+   (new tab from a QR scan, a freshly opened link, a new browser
+   session) — so an empty sessionStorage flag is treated as an
+   unconditional bypass, regardless of how old the localStorage
+   timestamp is.
+
+   Rule 2: the gate only fires for a tab that is already open (the
+   session flag is already set — i.e. this isn't a fresh load, it's
+   the same tab reasserting itself, normally via the visibilitychange
+   check below) AND whose last-active timestamp is 72+ hours old.
+
+   1. sessionStorage flag not set -> fresh session. Always bypass,
+      set the session flag, stamp localStorage now, show content.
+   2. sessionStorage flag set, no localStorage stamp (cleared/never
+      set) -> treat as fresh, stamp now, show content.
+   3. sessionStorage flag set, stamp < 72h old -> refresh stamp,
+      show content.
+   4. sessionStorage flag set, stamp >= 72h old -> clear the stamp
+      entirely, show gate, block content.
 ========================================================= */
+const SESSION_KEY = 'lwp_session_active';
 const GATE_HOURS = 72;
 const GATE_MS = GATE_HOURS * 60 * 60 * 1000;
 
-function passesScanGate() {
+function checkGate() {
   const now = Date.now();
+
+  let sessionActive = null;
+  try { sessionActive = sessionStorage.getItem(SESSION_KEY); } catch (e) { sessionActive = null; }
+
+  // Rule 1: fresh session (empty sessionStorage) -> unconditional bypass.
+  if (!sessionActive) {
+    try {
+      sessionStorage.setItem(SESSION_KEY, '1');
+      localStorage.setItem(GATE_KEY, String(now));
+    } catch (e) {}
+    return true;
+  }
+
+  // Existing session from here on — this is where the 72h check applies.
   let stamp = null;
   try { stamp = localStorage.getItem(GATE_KEY); } catch (e) { stamp = null; }
 
@@ -446,13 +473,13 @@ function setVH() {
 setVH();
 window.addEventListener('resize', setVH);
 
-let scanGateOpen = passesScanGate();
+let scanGateOpen = checkGate();
 
 /* Re-check the gate whenever the tab becomes visible again — covers a tab
    left open in the background (not reloaded) for 72+ hours. */
 document.addEventListener('visibilitychange', function () {
   if (document.hidden || !scanGateOpen) return;
-  if (!passesScanGate()) {
+  if (!checkGate()) {
     scanGateOpen = false;
     showGateScreen();
   }
